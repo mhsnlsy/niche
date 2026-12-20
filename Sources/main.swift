@@ -1,5 +1,68 @@
 import SwiftUI
 import AppKit
+import ServiceManagement
+
+// MARK: - Ayarlar
+
+enum Theme: String, CaseIterable, Identifiable {
+    case glass, dark, light
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .glass: return "Cam"
+        case .dark: return "Koyu"
+        case .light: return "Açık"
+        }
+    }
+}
+
+enum Accent: String, CaseIterable, Identifiable {
+    case blue, green, purple, orange, pink
+    var id: String { rawValue }
+    var title: String {
+        switch self {
+        case .blue: return "Mavi"
+        case .green: return "Yeşil"
+        case .purple: return "Mor"
+        case .orange: return "Turuncu"
+        case .pink: return "Pembe"
+        }
+    }
+    var color: Color {
+        switch self {
+        case .blue: return Color(red: 0.25, green: 0.55, blue: 1.0)
+        case .green: return Color(red: 0.2, green: 0.8, blue: 0.45)
+        case .purple: return Color(red: 0.65, green: 0.45, blue: 1.0)
+        case .orange: return Color(red: 1.0, green: 0.6, blue: 0.2)
+        case .pink: return Color(red: 1.0, green: 0.4, blue: 0.6)
+        }
+    }
+}
+
+final class Settings: ObservableObject {
+    static let shared = Settings()
+
+    /// 0 = tam opak, 0.65 = en saydam
+    @Published var transparency: Double {
+        didSet { UserDefaults.standard.set(transparency, forKey: "transparency") }
+    }
+    @Published var theme: Theme {
+        didSet { UserDefaults.standard.set(theme.rawValue, forKey: "theme") }
+    }
+    @Published var accent: Accent {
+        didSet { UserDefaults.standard.set(accent.rawValue, forKey: "accent") }
+    }
+
+    var accentColor: Color { accent.color }
+    var alpha: Double { 1.0 - transparency }
+
+    init() {
+        let d = UserDefaults.standard
+        transparency = d.object(forKey: "transparency") as? Double ?? 0.3
+        theme = Theme(rawValue: d.string(forKey: "theme") ?? "") ?? .glass
+        accent = Accent(rawValue: d.string(forKey: "accent") ?? "") ?? .blue
+    }
+}
 
 // MARK: - Medya kontrolü (Spotify ve Müzik, AppleScript ile)
 
@@ -9,6 +72,7 @@ final class MediaController: ObservableObject {
     @Published var isPlaying = false
     @Published var app = ""
     @Published var artworkURL: URL?
+
     func start() {
         refresh()
         // Zamanlayıcı yok: Spotify ve Müzik parça/durum değişince bildirim yollar, sadece o zaman sorgularız.
@@ -93,19 +157,21 @@ final class NotchState: NSObject, ObservableObject, NSSharingServiceDelegate {
     private var hovering = false
     private var dragging = false
     private var pinned = false
+    private var settingsOpen = false
     private var work: DispatchWorkItem?
     private var service: NSSharingService?
 
     func setHover(_ h: Bool) { hovering = h; update() }
     func setDragging(_ d: Bool) { dragging = d; update() }
+    func setSettingsOpen(_ o: Bool) { settingsOpen = o; update() }
 
     private func update() {
         work?.cancel()
-        let wantOpen = hovering || dragging || pinned
+        let wantOpen = hovering || dragging || pinned || settingsOpen
         let delay = wantOpen ? 0.12 : 0.35
         let item = DispatchWorkItem { [weak self] in
             guard let self = self else { return }
-            let open = self.hovering || self.dragging || self.pinned
+            let open = self.hovering || self.dragging || self.pinned || self.settingsOpen
             if self.expanded != open {
                 withAnimation(.spring(response: 0.35, dampingFraction: 0.85)) { self.expanded = open }
                 self.onChange?()
@@ -175,7 +241,7 @@ final class NotchState: NSObject, ObservableObject, NSSharingServiceDelegate {
     }
 }
 
-// MARK: - Görünümler
+// MARK: - Cam arka plan
 
 struct NotchShape: Shape {
     var radius: CGFloat
@@ -194,6 +260,65 @@ struct NotchShape: Shape {
     }
 }
 
+struct VisualEffect: NSViewRepresentable {
+    var material: NSVisualEffectView.Material
+    var dark: Bool
+    var alpha: Double
+
+    func makeNSView(context: Context) -> NSVisualEffectView {
+        let v = NSVisualEffectView()
+        v.blendingMode = .behindWindow
+        v.state = .active
+        configure(v)
+        return v
+    }
+
+    func updateNSView(_ v: NSVisualEffectView, context: Context) { configure(v) }
+
+    private func configure(_ v: NSVisualEffectView) {
+        v.material = material
+        v.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+        v.alphaValue = CGFloat(alpha)
+    }
+}
+
+struct NotchBackground: View {
+    let expanded: Bool
+    @ObservedObject private var settings = Settings.shared
+
+    var body: some View {
+        if !expanded {
+            // Kapalıyken fiziksel çentikle birleşsin diye düz siyah
+            NotchShape(radius: 10).fill(Color.black)
+        } else {
+            let r: CGFloat = 24
+            ZStack {
+                switch settings.theme {
+                case .dark:
+                    NotchShape(radius: r).fill(Color.black.opacity(settings.alpha))
+                case .glass:
+                    VisualEffect(material: .hudWindow, dark: true, alpha: settings.alpha)
+                        .clipShape(NotchShape(radius: r))
+                    NotchShape(radius: r).fill(Color.black.opacity(0.18 * settings.alpha))
+                    NotchShape(radius: r).fill(
+                        LinearGradient(colors: [Color.white.opacity(0.12), Color.white.opacity(0.02)],
+                                       startPoint: .top, endPoint: .bottom))
+                    NotchShape(radius: r).stroke(
+                        LinearGradient(colors: [Color.white.opacity(0.05), Color.white.opacity(0.4)],
+                                       startPoint: .top, endPoint: .bottom), lineWidth: 1)
+                case .light:
+                    VisualEffect(material: .popover, dark: false, alpha: settings.alpha)
+                        .clipShape(NotchShape(radius: r))
+                    NotchShape(radius: r).fill(Color.white.opacity(0.25 * settings.alpha))
+                    NotchShape(radius: r).stroke(Color.black.opacity(0.12), lineWidth: 1)
+                }
+            }
+        }
+    }
+}
+
+// MARK: - Görünümler
+
 struct MediaCard: View {
     @ObservedObject var media: MediaController
 
@@ -204,16 +329,16 @@ struct MediaCard: View {
                 VStack(alignment: .leading, spacing: 3) {
                     Text(media.title.isEmpty ? "Çalan bir şey yok" : media.title)
                         .font(.system(size: 14, weight: .semibold))
-                        .foregroundColor(.white)
+                        .foregroundColor(.primary)
                         .lineLimit(1)
                     Text(media.artist.isEmpty ? "Spotify veya Müzik'i aç" : media.artist)
                         .font(.system(size: 12))
-                        .foregroundColor(.gray)
+                        .foregroundColor(.secondary)
                         .lineLimit(1)
                     if !media.app.isEmpty {
                         Text(media.app == "Music" ? "Müzik" : media.app)
                             .font(.system(size: 10))
-                            .foregroundColor(.gray.opacity(0.7))
+                            .foregroundColor(.secondary.opacity(0.7))
                     }
                 }
                 Spacer(minLength: 0)
@@ -237,24 +362,26 @@ struct MediaCard: View {
 
     private var artwork: some View {
         ZStack {
-            RoundedRectangle(cornerRadius: 8).fill(Color.white.opacity(0.1))
+            RoundedRectangle(cornerRadius: 10).fill(Color.primary.opacity(0.1))
             if let url = media.artworkURL {
                 AsyncImage(url: url) { img in
                     img.resizable().aspectRatio(contentMode: .fill)
                 } placeholder: {
-                    Image(systemName: "music.note").foregroundColor(.gray)
+                    Image(systemName: "music.note").foregroundColor(.secondary)
                 }
             } else {
-                Image(systemName: "music.note").font(.system(size: 20)).foregroundColor(.gray)
+                Image(systemName: "music.note").font(.system(size: 20)).foregroundColor(.secondary)
             }
         }
         .frame(width: 56, height: 56)
-        .clipShape(RoundedRectangle(cornerRadius: 8))
+        .clipShape(RoundedRectangle(cornerRadius: 10))
+        .overlay(RoundedRectangle(cornerRadius: 10).stroke(Color.primary.opacity(0.15), lineWidth: 1))
+        .shadow(color: .black.opacity(0.25), radius: 6, y: 3)
     }
 
     private func control(_ symbol: String, _ size: CGFloat, action: @escaping () -> Void) -> some View {
         Button(action: action) {
-            Image(systemName: symbol).font(.system(size: size)).foregroundColor(.white)
+            Image(systemName: symbol).font(.system(size: size)).foregroundColor(.primary)
         }
         .buttonStyle(.plain)
     }
@@ -263,10 +390,11 @@ struct MediaCard: View {
         Button(action: action) {
             Text(text)
                 .font(.system(size: 12, weight: .medium))
-                .foregroundColor(.white)
+                .foregroundColor(.primary)
                 .padding(.horizontal, 14)
                 .padding(.vertical, 6)
-                .background(Capsule().fill(Color.white.opacity(0.15)))
+                .background(Capsule().fill(Color.primary.opacity(0.12)))
+                .overlay(Capsule().stroke(Color.primary.opacity(0.15), lineWidth: 1))
         }
         .buttonStyle(.plain)
     }
@@ -274,21 +402,24 @@ struct MediaCard: View {
 
 struct AirDropCard: View {
     @ObservedObject var state: NotchState
+    @ObservedObject private var settings = Settings.shared
     @State private var zoneTargeted = false
 
     var body: some View {
         VStack(spacing: 8) {
             ZStack {
                 RoundedRectangle(cornerRadius: 14)
+                    .fill(zoneTargeted ? settings.accentColor.opacity(0.18) : Color.primary.opacity(0.06))
+                RoundedRectangle(cornerRadius: 14)
                     .strokeBorder(style: StrokeStyle(lineWidth: 1.5, dash: [5]))
-                    .foregroundColor(zoneTargeted ? .blue : Color.gray.opacity(0.6))
+                    .foregroundColor(zoneTargeted ? settings.accentColor : Color.secondary.opacity(0.6))
                 VStack(spacing: 4) {
                     Image(systemName: "antenna.radiowaves.left.and.right")
                         .font(.system(size: 18))
-                        .foregroundColor(zoneTargeted ? .blue : .white)
+                        .foregroundColor(zoneTargeted ? settings.accentColor : .primary)
                     Text("AirDrop'a bırak")
                         .font(.system(size: 11, weight: .medium))
-                        .foregroundColor(.white)
+                        .foregroundColor(.primary)
                 }
             }
             .frame(height: 58)
@@ -300,7 +431,7 @@ struct AirDropCard: View {
             if state.shelf.isEmpty {
                 Text("Ya da dosyayı çentiğe bırak, rafta bekler")
                     .font(.system(size: 10))
-                    .foregroundColor(.gray)
+                    .foregroundColor(.secondary)
                     .frame(maxWidth: .infinity, minHeight: 34)
             } else {
                 ScrollView(.horizontal, showsIndicators: false) {
@@ -312,7 +443,7 @@ struct AirDropCard: View {
                                     .frame(width: 24, height: 24)
                                 Text(url.lastPathComponent)
                                     .font(.system(size: 8))
-                                    .foregroundColor(.gray)
+                                    .foregroundColor(.secondary)
                                     .lineLimit(1)
                                     .frame(width: 44)
                             }
@@ -330,16 +461,16 @@ struct AirDropCard: View {
                             .foregroundColor(.white)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(Capsule().fill(Color.blue))
+                            .background(Capsule().fill(settings.accentColor))
                     }
                     .buttonStyle(.plain)
                     Button(action: { state.clear() }) {
                         Text("Temizle")
                             .font(.system(size: 11))
-                            .foregroundColor(.white)
+                            .foregroundColor(.primary)
                             .padding(.horizontal, 10)
                             .padding(.vertical, 5)
-                            .background(Capsule().fill(Color.white.opacity(0.15)))
+                            .background(Capsule().fill(Color.primary.opacity(0.12)))
                     }
                     .buttonStyle(.plain)
                 }
@@ -351,20 +482,32 @@ struct AirDropCard: View {
 struct RootView: View {
     @ObservedObject var state: NotchState
     @ObservedObject var media: MediaController
+    @ObservedObject private var settings = Settings.shared
     @State private var dropTargeted = false
 
     var body: some View {
         ZStack(alignment: .top) {
-            NotchShape(radius: state.expanded ? 24 : 10).fill(Color.black)
+            NotchBackground(expanded: state.expanded)
             if state.expanded {
                 HStack(alignment: .top, spacing: 18) {
                     MediaCard(media: media).frame(width: 270)
-                    Rectangle().fill(Color.white.opacity(0.12)).frame(width: 1)
+                    Rectangle().fill(Color.primary.opacity(0.15)).frame(width: 1)
                     AirDropCard(state: state).frame(maxWidth: .infinity)
                 }
                 .padding(.top, max(state.notchH, 10) + 6)
                 .padding(.horizontal, 22)
                 .padding(.bottom, 14)
+                .overlay(alignment: .topTrailing) {
+                    Button(action: { SettingsWindow.show() }) {
+                        Image(systemName: "gearshape.fill")
+                            .font(.system(size: 12))
+                            .foregroundColor(.secondary)
+                    }
+                    .buttonStyle(.plain)
+                    .padding(.top, 8)
+                    .padding(.trailing, 16)
+                }
+                .environment(\.colorScheme, settings.theme == .light ? .light : .dark)
                 .transition(.opacity)
             }
         }
@@ -374,6 +517,73 @@ struct RootView: View {
             return true
         }
         .onChange(of: dropTargeted) { newValue in state.setDragging(newValue) }
+    }
+}
+
+// MARK: - Ayarlar penceresi
+
+struct SettingsView: View {
+    @ObservedObject private var settings = Settings.shared
+    @State private var launchAtLogin = (SMAppService.mainApp.status == .enabled)
+
+    var body: some View {
+        Form {
+            Picker("Tema", selection: $settings.theme) {
+                ForEach(Theme.allCases) { t in Text(t.title).tag(t) }
+            }
+            .pickerStyle(.segmented)
+
+            VStack(alignment: .leading, spacing: 6) {
+                HStack {
+                    Text("Saydamlık")
+                    Spacer()
+                    Text("\(Int(settings.transparency / 0.65 * 100))%")
+                        .foregroundColor(.secondary)
+                }
+                Slider(value: $settings.transparency, in: 0...0.65)
+                Text("Sağa kaydırdıkça daha saydam olur. Değişiklikler çentikte anında görünür.")
+                    .font(.caption)
+                    .foregroundColor(.secondary)
+            }
+
+            Picker("Vurgu rengi", selection: $settings.accent) {
+                ForEach(Accent.allCases) { a in Text(a.title).tag(a) }
+            }
+
+            Toggle("Girişte otomatik başlat", isOn: $launchAtLogin)
+                .onChange(of: launchAtLogin) { value in
+                    if value { try? SMAppService.mainApp.register() }
+                    else { try? SMAppService.mainApp.unregister() }
+                }
+        }
+        .formStyle(.grouped)
+        .frame(width: 420)
+        .padding(.vertical, 8)
+    }
+}
+
+enum SettingsWindow {
+    static var window: NSWindow?
+    static var onVisibilityChange: ((Bool) -> Void)?
+
+    static func show() {
+        if window == nil {
+            let w = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 420, height: 300),
+                             styleMask: [.titled, .closable],
+                             backing: .buffered, defer: false)
+            w.title = "Niche Ayarları"
+            w.contentView = NSHostingView(rootView: SettingsView())
+            w.isReleasedWhenClosed = false
+            w.center()
+            NotificationCenter.default.addObserver(forName: NSWindow.willCloseNotification,
+                                                   object: w, queue: .main) { _ in
+                onVisibilityChange?(false)
+            }
+            window = w
+        }
+        onVisibilityChange?(true)
+        NSApp.activate(ignoringOtherApps: true)
+        window?.makeKeyAndOrderFront(nil)
     }
 }
 
@@ -460,12 +670,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
             self.relayout()
             if self.state.expanded { self.media.refresh() }
         }
+        SettingsWindow.onVisibilityChange = { [weak self] open in self?.state.setSettingsOpen(open) }
         media.start()
 
         statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
         statusItem.button?.image = NSImage(systemSymbolName: "rectangle.topthird.inset.filled",
                                            accessibilityDescription: "Niche")
         let menu = NSMenu()
+        menu.addItem(NSMenuItem(title: "Ayarlar…", action: #selector(openSettings), keyEquivalent: ","))
+        menu.addItem(NSMenuItem.separator())
         menu.addItem(NSMenuItem(title: "Niche'tan çık", action: #selector(quit), keyEquivalent: "q"))
         menu.items.forEach { $0.target = self }
         statusItem.menu = menu
@@ -478,6 +691,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         }
     }
 
+    @objc func openSettings() { SettingsWindow.show() }
     @objc func quit() { NSApp.terminate(nil) }
 }
 
