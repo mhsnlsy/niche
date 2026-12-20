@@ -498,12 +498,29 @@ struct RootView: View {
                 .padding(.horizontal, 22)
                 .padding(.bottom, 14)
                 .overlay(alignment: .topTrailing) {
-                    Button(action: { SettingsWindow.show() }) {
-                        Image(systemName: "gearshape.fill")
-                            .font(.system(size: 12))
-                            .foregroundColor(.secondary)
+                    HStack(spacing: 12) {
+                        Button(action: { SettingsWindow.show() }) {
+                            Image(systemName: "gearshape.fill")
+                                .font(.system(size: 12))
+                                .foregroundColor(.secondary)
+                        }
+                        .buttonStyle(.plain)
+                        .help("Ayarlar")
+                        Button(action: { NSApp.terminate(nil) }) {
+                            HStack(spacing: 4) {
+                                Image(systemName: "power")
+                                    .font(.system(size: 10, weight: .bold))
+                                Text("Kapat")
+                                    .font(.system(size: 11, weight: .medium))
+                            }
+                            .foregroundColor(.white)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 4)
+                            .background(Capsule().fill(Color.red.opacity(0.85)))
+                        }
+                        .buttonStyle(.plain)
+                        .help("Niche'tan çık")
                     }
-                    .buttonStyle(.plain)
                     .padding(.top, 8)
                     .padding(.trailing, 16)
                 }
@@ -555,6 +572,8 @@ struct SettingsView: View {
                     if value { try? SMAppService.mainApp.register() }
                     else { try? SMAppService.mainApp.unregister() }
                 }
+
+            Button("Niche'tan çık") { NSApp.terminate(nil) }
         }
         .formStyle(.grouped)
         .frame(width: 420)
