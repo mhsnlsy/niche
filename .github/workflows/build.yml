@@ -1,0 +1,20 @@
+name: build
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Derle
+        run: bash ./build.sh
+      - name: Release yayinla
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete latest --yes --cleanup-tag || true
+          gh release create latest build/Niche.zip --title "Niche (son surum)" --notes "Otomatik derleme ${{ github.sha }}"
